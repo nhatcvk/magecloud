@@ -141,7 +141,7 @@ MageCloud can run the open-source [MariaDB MCP server](https://github.com/MariaD
 
 ### Download
 
-1. Download the latest `MageCloud.zip` from the [Releases page](https://github.com/nhatcvk/magecloud/releases/latest).
+1. Download [**MageCloud.zip**](https://github.com/nhatcvk/magecloud/releases/latest/download/MageCloud.zip) (Apple silicon and Intel). Older versions are on the [Releases page](https://github.com/nhatcvk/magecloud/releases).
 2. Unzip it and drag **MageCloud** into your Applications folder.
 3. Open it. The app is not notarized by Apple, so the first launch is blocked: go to **System Settings › Privacy & Security** and choose **Open Anyway**. Or remove the quarantine flag in a terminal:
 
@@ -227,6 +227,8 @@ No. MageCloud is a native SwiftUI app for macOS.
 ## Contributing
 
 Bug reports and pull requests are welcome. The app is a Swift package: `swift build` compiles it and `./scripts/build-app.sh` produces the app bundle.
+
+To publish a new version, push a tag such as `v0.2.0`: the release workflow builds a universal app and attaches `MageCloud.zip` to a new GitHub release. `./scripts/release.sh 0.2.0` makes the same package locally.
 
 The screenshots in this README use made-up accounts and projects.
 

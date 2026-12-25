@@ -1,0 +1,26 @@
+# Pushing a tag like v0.2.0 builds the app and publishes it as a GitHub release.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: macos-15
+    steps:
+      # Pinned to a commit (v4.2.2), not a moving tag.
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+
+      - name: Build and package
+        run: BUILD="$GITHUB_RUN_NUMBER" ./scripts/release.sh "$GITHUB_REF_NAME"
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" build/MageCloud.zip build/MageCloud.zip.sha256 \
+            --title "MageCloud ${GITHUB_REF_NAME#v}" --generate-notes
