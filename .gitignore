@@ -1,0 +1,7 @@
+.build/
+build/
+.DS_Store
+*.xcuserstate
+
+# Internal analysis with real project details: not for the public repository.
+docs/phan-tich-giai-phap.html
