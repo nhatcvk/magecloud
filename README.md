@@ -60,6 +60,12 @@ Start a [MariaDB MCP server](https://github.com/MariaDB/mcp) on any connected da
 1. [Download MageCloud.zip](https://github.com/nhatcvk/magecloud/releases/latest/download/MageCloud.zip), unzip it and drag **MageCloud** into Applications.
 2. Open it. macOS blocks the first launch because the app is not notarized: go to **System Settings › Privacy & Security** and choose **Open Anyway**.
 
+   Or unblock it with one command in Terminal:
+
+   ```sh
+   xattr -dr com.apple.quarantine /Applications/MageCloud.app
+   ```
+
 You also need the [`magento-cloud` CLI](https://experienceleague.adobe.com/en/docs/commerce-on-cloud/user-guide/dev-tools/cloud-cli/cloud-cli-overview) installed.
 
 ## How to use
