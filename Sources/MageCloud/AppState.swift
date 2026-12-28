@@ -1531,10 +1531,18 @@ final class AppState {
     func isLoadingSSH(project: String, env: String) -> Bool { busy.contains("ssh:\(project)/\(env)") }
 
     /// Asks the CLI which nodes the environment has and remembers the answer. Nil when it could not be read (the banner says why).
-    func loadSSHNodes(project projectID: String, env: EnvInfo) async -> [String]? {
+    /// A signed-out account is asked to sign in first; the shell (or the node list, for a cluster) then opens by itself.
+    func loadSSHNodes(project projectID: String, env: EnvInfo, afterLogin: Bool = false) async -> [String]? {
         guard let cli, let p = project(projectID) else { return nil }
         let key = "\(projectID)/\(env.id)"
         guard !busy.contains("ssh:" + key) else { return nil }
+        let note = "Sign in to \(accountName(p.accountID)) to open SSH. The shell opens after you sign in."
+        let retry: @MainActor () async -> Void = { [weak self] in
+            guard let self, let nodes = await self.loadSSHNodes(project: projectID, env: env, afterLogin: true) else { return }
+            // A cluster needs a choice of node: the SSH button shows it at the next press.
+            if nodes.count <= 1 { self.openSSH(project: projectID, env: env, instance: nodes.first) }
+        }
+        guard await ensureSignedIn(p.accountID, afterLogin: afterLogin, note: note, retry: retry), !busy.contains("ssh:" + key) else { return nil }
         busy.insert("ssh:" + key)
         defer { busy.remove("ssh:" + key) }
         do {
@@ -1549,7 +1557,10 @@ final class AppState {
         } catch {
             let raw = Redact.secrets(error.localizedDescription)
             log("Could not read the SSH address of \(p.displayName) · \(env.id): \(raw)")
-            if Plain.sessionExpired(raw) {
+            if Plain.sessionExpired(raw), !afterLogin {
+                // The app still thought the account was signed in; the server says otherwise.
+                signInAgain(p.accountID, note: note, then: retry)
+            } else if Plain.sessionExpired(raw) {
                 report("SSH not opened", Plain.reason(raw), action: .signIn(account: p.accountID))
             } else {
                 report("SSH not opened", Plain.reason(raw))
@@ -1693,6 +1704,20 @@ final class AppState {
 
     private func openSSH(project projectID: String, env: EnvInfo, instances: [String?], in chosen: TerminalApp? = nil) {
         guard let cli, let p = project(projectID), !instances.isEmpty else { return }
+        // Signed out: the CLI would ask to log in inside the terminal, and this app would never learn of that session.
+        // Sign in here first, then open the shell.
+        if status[p.accountID]?.isSignedIn != true {
+            Task {
+                let signedIn = await ensureSignedIn(p.accountID, afterLogin: false,
+                                                    note: "Sign in to \(accountName(p.accountID)) to open SSH. The shell opens after you sign in.") { [weak self] in
+                    guard let self, self.status[p.accountID]?.isSignedIn == true else { return }
+                    self.openSSH(project: projectID, env: env, instances: instances, in: chosen)
+                }
+                // It was only unchecked or still being checked, and turned out to be signed in.
+                if signedIn { openSSH(project: projectID, env: env, instances: instances, in: chosen) }
+            }
+            return
+        }
         guard Validate.identifier(projectID), Validate.identifier(env.id), Validate.sessionID(p.accountID),
               instances.allSatisfy({ $0.map({ !$0.isEmpty && $0.count <= 3 && $0.allSatisfy(\.isNumber) }) ?? true }) else {
             report("SSH not opened", "The project, environment or node name is not valid.")
