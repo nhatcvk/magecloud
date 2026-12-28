@@ -54,7 +54,7 @@ enum CLIError: LocalizedError {
 enum Plain {
     private static let known: [(needles: [String], says: String)] = [
         (["invalid refresh token", "session has expired", "session expired", "not logged in", "authentication is required",
-          "login required", "logged out"],
+          "login required", "loginrequiredexception", "please log in", "logged out"],
          "The session has expired. Sign in again."),
         (["permission denied (publickey", "host key verification failed"],
          "The SSH key was rejected. Sign in again to renew it."),

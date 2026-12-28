@@ -292,6 +292,8 @@ struct LoadErrorNotice: View {
     let message: String
     let reason: String
     var busy = false
+    /// Offered instead of "Try Again" when the reason is an expired session: trying again cannot help before signing in.
+    var signIn: (() -> Void)? = nil
     let retry: () -> Void
 
     var body: some View {
@@ -299,11 +301,16 @@ struct LoadErrorNotice: View {
             Image(systemName: "exclamationmark.circle.fill").foregroundStyle(StatusColor.danger).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
                 Text(message).font(.system(size: 13, weight: .medium)).foregroundStyle(StatusColor.danger)
-                Text(reason).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(3).textSelection(.enabled).help(reason)
+                // The CLI's own wording stays in the tooltip and in the Audit Log.
+                Text(Plain.reason(reason)).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(3).textSelection(.enabled).help(reason)
             }
             Spacer(minLength: 8)
             if busy { ProgressView().controlSize(.small) }
-            Button("Try Again", action: retry).buttonStyle(.link).font(.system(size: 13)).disabled(busy)
+            if let signIn, Plain.sessionExpired(reason) {
+                Button("Sign In…", action: signIn).buttonStyle(.link).font(.system(size: 13)).disabled(busy)
+            } else {
+                Button("Try Again", action: retry).buttonStyle(.link).font(.system(size: 13)).disabled(busy)
+            }
         }
         .padding(.horizontal, 12).padding(.vertical, 10)
         .background(StatusColor.danger.opacity(0.07), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
@@ -1002,7 +1009,8 @@ struct ProjectPage: View {
                         if let reason = state.environmentsError(project: projectID) {
                             LoadErrorNotice(message: allEnvs.isEmpty ? "Could not load the environments."
                                                                      : "Could not reload the environments. This is the last list that loaded.",
-                                            reason: reason, busy: reloading) { reload() }
+                                            reason: reason, busy: reloading,
+                                            signIn: { state.signInAndReload(project: projectID) }) { reload() }
                         } else if loadedEnvs == nil {
                             HStack(spacing: 8) {
                                 if loadingEnvs { ProgressView().controlSize(.small) }
@@ -1105,7 +1113,8 @@ struct EnvironmentSection: View {
             if let failure {
                 LoadErrorNotice(message: loaded ? "Could not reload the services of \(env.title). This is the last list that loaded."
                                                 : "Could not load the services of \(env.title). Only the database and saved connections are shown.",
-                                reason: failure, busy: loading) { loadServices() }
+                                reason: failure, busy: loading,
+                                signIn: { state.signInAndReload(project: project.id, environment: env.id) }) { loadServices() }
             }
             if items.isEmpty {
                 Text(total == 0 ? "This environment has no services." : "No services of this kind.")

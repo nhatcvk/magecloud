@@ -1034,7 +1034,7 @@ final class AppState {
     /// Why the services of an environment could not be loaded; nil when the list shown is what the server said.
     func servicesError(project: String, env: String) -> String? { loadErrors["rel:\(project)/\(env)"] }
 
-    func loadEnvironments(_ projectID: String, force: Bool = false) async {
+    func loadEnvironments(_ projectID: String, force: Bool = false, afterLogin: Bool = false) async {
         guard let cli, let p = project(projectID) else { return }
         if !force, registry.environments[projectID] != nil { return }
         let key = "env:" + projectID
@@ -1052,6 +1052,11 @@ final class AppState {
             let reason = Redact.secrets(error.localizedDescription)
             loadErrors[key] = reason
             log("Could not load the environments of \(p.displayName): \(reason)")
+            if !afterLogin, Plain.sessionExpired(reason) {
+                signInAgain(p.accountID, note: "The session of \(accountName(p.accountID)) has expired. After you sign in, the environments are loaded again.") { [weak self] in
+                    await self?.reloadProject(projectID, afterLogin: true)
+                }
+            }
         }
     }
 
@@ -1069,7 +1074,8 @@ final class AppState {
         return first
     }
 
-    func loadRelationships(project projectID: String, env: EnvInfo) async {
+    /// `afterLogin` marks the retry that follows a sign-in, so a session that still fails does not ask to sign in again.
+    func loadRelationships(project projectID: String, env: EnvInfo, afterLogin: Bool = false) async {
         guard let cli, let p = project(projectID) else { return }
         let key = "\(projectID)/\(env.id)"
         guard !busy.contains("rel:" + key) else { return }
@@ -1084,6 +1090,28 @@ final class AppState {
             let reason = Redact.secrets(error.localizedDescription)
             loadErrors["rel:" + key] = reason
             log("Could not load the services of \(p.displayName) · \(env.id): \(reason)")
+            // The error stays on the page; when the session is what failed, the sign-in opens over it and the list loads again afterwards.
+            if !afterLogin, Plain.sessionExpired(reason) {
+                signInAgain(p.accountID, note: "The session of \(accountName(p.accountID)) has expired. After you sign in, the services are loaded again.") { [weak self] in
+                    await self?.loadRelationships(project: projectID, env: env, afterLogin: true)
+                }
+            }
+        }
+    }
+
+    /// The server refused the account's session while loading: the account shows as signed out and the sign-in opens.
+    /// While another account is signing in, only the state changes; the notice on the page offers the sign-in.
+    private func signInAgain(_ account: String, note: String, then retry: @escaping @MainActor () async -> Void) {
+        status[account] = .signedOut
+        if loginSession != nil, loginSession != account { return }
+        beginLogin(account, note: note, then: retry)
+    }
+
+    /// Sign-in started from a load error on a project's page; the page is loaded again afterwards.
+    func signInAndReload(project projectID: String, environment: String? = nil) {
+        guard let account = project(projectID)?.accountID else { return }
+        beginLogin(account, note: "The session of \(accountName(account)) has expired. After you sign in, this page is loaded again.") { [weak self] in
+            await self?.reloadProject(projectID, environment: environment, afterLogin: true)
         }
     }
 
@@ -1111,8 +1139,8 @@ final class AppState {
 
     /// Asks the server again for a project's environments and for services/relationships:
     /// of the given environment, or of every environment whose services were loaded (or failed to load) before.
-    func reloadProject(_ projectID: String, environment: String? = nil) async {
-        await loadEnvironments(projectID, force: true)
+    func reloadProject(_ projectID: String, environment: String? = nil, afterLogin: Bool = false) async {
+        await loadEnvironments(projectID, force: true, afterLogin: afterLogin)
         let known = registry.environments[projectID] ?? []
         let targets: [EnvInfo]
         if let environment {
@@ -1122,7 +1150,7 @@ final class AppState {
         }
         for env in targets {
             if Task.isCancelled { return }
-            await loadRelationships(project: projectID, env: env)
+            await loadRelationships(project: projectID, env: env, afterLogin: afterLogin)
         }
     }
 
