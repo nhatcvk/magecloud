@@ -68,6 +68,9 @@ final class AppState {
     var tunnels: [String: LiveTunnel] = [:]
     var mcps: [String: LiveMCP] = [:]
     var external: [ExternalTunnel] = []
+    /// Processes of our own tunnels that were told to stop. The CLI's tunnel list still names them for a moment,
+    /// and without this a card would go back to "Connected" between "Closing…" and "Not connected".
+    private var stoppedPIDs: Set<Int32> = []
     /// "project/env" -> service names. Kept in the registry so pages fill in without asking the server again.
     var relationships: [String: [String]] {
         get { registry.services ?? [:] }
@@ -1461,6 +1464,7 @@ final class AppState {
         guard live.phase == .connecting, tunnels[live.id] === live else { return }
         if let p = live.process, p.isRunning {
             live.phase = .closing   // the termination handler removes it
+            forgetExternal(of: p.processIdentifier)
             Shell.stopTree(p.processIdentifier)
             pruneTunnelInfo(session: live.accountID)
         } else {
@@ -1474,12 +1478,19 @@ final class AppState {
         guard let live = tunnels[ep.id] else { return }
         if let p = live.process, p.isRunning {
             live.phase = .closing
+            forgetExternal(of: p.processIdentifier)
             Shell.stopTree(p.processIdentifier)
             log("Tunnel closed: \(label(for: ep))")
             pruneTunnelInfo(session: live.accountID)
         } else {
             tunnels[ep.id] = nil
         }
+    }
+
+    /// Call just before stopping a tunnel of ours: its entry in the CLI's tunnel list no longer counts as an open tunnel.
+    private func forgetExternal(of pid: Int32) {
+        stoppedPIDs.formUnion(Shell.treePIDs(of: pid))
+        external.removeAll { stoppedPIDs.contains($0.pid) }
     }
 
     /// Lets the CLI drop dead entries (and their stored passwords) from tunnel-info.json.
@@ -1517,7 +1528,8 @@ final class AppState {
             report("Tunnel not closed", "Process \(t.pid) doesn't look like an SSH tunnel, so it was left running.")
             return
         }
-        kill(t.pid, SIGTERM)
+        forgetExternal(of: t.pid)   // the card stops saying "Connected" now, not at the next look at the CLI's list
+        Shell.stopTree(t.pid)       // and what ignores the request is killed, so that is true
         log("Closed terminal-opened tunnel \(t.projectID) · \(t.environmentID) · \(t.relationship) (port \(t.localPort))")
         let session = project(t.projectID)?.accountID ?? registry.accounts.first?.id ?? "default"
         pruneTunnelInfo(session: session)
@@ -1831,7 +1843,9 @@ final class AppState {
 
     func refreshExternal() {
         Task {
-            let list = await Task.detached { TunnelInfo.list() }.value
+            let found = await Task.detached { TunnelInfo.list() }.value
+            stoppedPIDs = stoppedPIDs.filter { Shell.isAlive($0) }   // gone for good: a reused number is a new process
+            let list = found.filter { !stoppedPIDs.contains($0.pid) }
             if list != external { external = list }
             superviseMCP()
         }
