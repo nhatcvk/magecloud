@@ -1314,10 +1314,20 @@ struct LinkCard: View {
                     Button { state.setMCP(project: key.projectID, env: env, relationship: key.relationship, on: !running) } label: {
                         HStack(spacing: 6) {
                             if busy { ProgressView().controlSize(.small) }
-                            Text(phase == .connecting ? "Starting MCP…" : (phase == .closing ? "Stopping MCP…"
-                                 : (running ? "Stop MCP" : (link.mcpFailure != nil ? "Restart MCP" : "Start MCP"))))
+                            if busy {
+                                // Next to the spinner the full label is wider than a third of a narrow card: drop "MCP" before wrapping.
+                                ViewThatFits(in: .horizontal) {
+                                    Text(phase == .closing ? "Stopping MCP…" : "Starting MCP…")
+                                    Text(phase == .closing ? "Stopping…" : "Starting…")
+                                }
+                                .lineLimit(1)
+                            } else {
+                                Text(running ? "Stop MCP" : (link.mcpFailure != nil ? "Restart MCP" : "Start MCP")).lineLimit(1)
+                            }
                         }
                     }
+                    .accessibilityLabel(phase == .connecting ? "Starting MCP" : (phase == .closing ? "Stopping MCP"
+                                        : (running ? "Stop MCP" : (link.mcpFailure != nil ? "Restart MCP" : "Start MCP"))))
                     .buttonStyle(OutlineButtonStyle(tint: running || busy ? nil : Palette.blue))
                     .disabled(busy)
                 }
