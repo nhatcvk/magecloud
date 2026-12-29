@@ -41,7 +41,7 @@ Connect to a database, Redis, OpenSearch or RabbitMQ with one click. Each servic
 
 ### MCP server for Claude Code
 
-Start a [MariaDB MCP server](https://github.com/MariaDB/mcp) on any connected database and let Claude Code query it. It is read-only by default, stores no password on disk and stops when idle.
+Start a [MariaDB MCP server](https://github.com/MariaDB/mcp) on any connected database and let Claude Code query it. It is read-only by default, stores no password on disk and stops when idle. **View Log** shows what it is doing, live, inside the app.
 
 ![Connection details in MageCloud with a running read-only MariaDB MCP server and the command to add it to Claude Code](docs/images/mcp-detail.png)
 

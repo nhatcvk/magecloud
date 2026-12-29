@@ -5,13 +5,28 @@ import SwiftUI
 struct ConnectionDetailPage: View {
     @Environment(AppState.self) private var state
     let key: LinkKey
+    @State private var showsLog = false
 
     var body: some View {
         let link = state.link(project: key.projectID, env: key.environmentID, relationship: key.relationship)
         let env = state.envInfo(project: key.projectID, env: key.environmentID)
         let project = state.project(key.projectID)
+        let logPath = showsLog ? link.mcpLogPath : nil
+        // The details stay alive under the log, so Back returns to the same scroll position.
+        ZStack {
+            details(link, env: env, project: project)
+                .opacity(logPath == nil ? 1 : 0)
+                .disabled(logPath != nil)
+                .accessibilityHidden(logPath != nil)
+            if let logPath {
+                MCPLogPage(path: logPath, link: link, env: env, projectName: project?.displayName ?? key.projectID) { showsLog = false }
+            }
+        }
+    }
+
+    private func details(_ link: AppState.LinkState, env: EnvInfo, project: Project?) -> some View {
         let isDatabase = key.relationship.lowercased().hasPrefix("database")
-        VStack(spacing: 0) {
+        return VStack(spacing: 0) {
             header(link, env: env, project: project)
             Divider().overlay(Palette.border)
             ScrollView {
@@ -37,7 +52,7 @@ struct ConnectionDetailPage: View {
                         InfoRow("Opened by", value: link.port == nil ? "—" : (link.external != nil ? "Terminal (magento-cloud tunnel:open)" : "This app"), last: true)
                     }
 
-                    if isDatabase { MCPSettingsCard(key: key, link: link, env: env) }
+                    if isDatabase { MCPSettingsCard(key: key, link: link, env: env) { showsLog = true } }
 
                     DetailGroup("Commands") {
                         let commands = commandList(link, env: env)
@@ -374,6 +389,7 @@ struct MCPSettingsCard: View {
     let key: LinkKey
     let link: AppState.LinkState
     let env: EnvInfo
+    let onShowLog: () -> Void
     @State private var port = ""
     @State private var error: String?
     @State private var preparing = false
@@ -421,10 +437,6 @@ struct MCPSettingsCard: View {
 
                 if let failure = link.mcpFailure {
                     ErrorDetail(text: link.mcpFailureDetail ?? failure) {
-                        if let log = revealable(link.mcpLogPath) {
-                            Button("Reveal Log") { NSWorkspace.shared.activateFileViewerSelecting([log]) }
-                                .help("Show the server's log file in Finder")
-                        }
                         Button("Dismiss") { state.setMCP(project: key.projectID, env: env, relationship: key.relationship, on: false) }
                     }
                     Divider().overlay(Palette.border)
@@ -436,9 +448,9 @@ struct MCPSettingsCard: View {
                     if let mode = link.mcpMode { MCPBadge(mode: mode, production: ep.isProduction) }
                     Spacer()
                     if mcp?.phase == .connecting { ProgressView().controlSize(.small) }
-                    if !isFailure, let log = revealable(link.mcpLogPath) {
-                        Button("Reveal Log") { NSWorkspace.shared.activateFileViewerSelecting([log]) }
-                            .buttonStyle(.link).help("Show the server's log file in Finder")
+                    if logPath != nil {
+                        Button("View Log", action: onShowLog)
+                            .buttonStyle(.link).help("Show the server's log, updated live")
                     }
                     if running {
                         Button("Stop MCP") { state.setMCP(project: key.projectID, env: env, relationship: key.relationship, on: false) }
@@ -484,12 +496,10 @@ struct MCPSettingsCard: View {
         }
     }
 
-    /// The log file if it exists, else its folder, else nothing to show.
-    private func revealable(_ path: String?) -> URL? {
-        guard let path else { return nil }
-        if FileManager.default.fileExists(atPath: path) { return URL(fileURLWithPath: path) }
-        let folder = (path as NSString).deletingLastPathComponent
-        return FileManager.default.fileExists(atPath: folder) ? URL(fileURLWithPath: folder) : nil
+    /// The log to offer: only once the server has written one, or is running and about to.
+    private var logPath: String? {
+        guard let path = link.mcpLogPath else { return nil }
+        return link.mcp != nil || FileManager.default.fileExists(atPath: path) ? path : nil
     }
 
     /// Settings are saved the first time the page is opened, so the port can be put into Claude before anything runs.
