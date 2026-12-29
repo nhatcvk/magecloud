@@ -143,19 +143,6 @@ struct ConnectionDetailPage: View {
     private static func quote(_ value: String) -> String { "'" + value.replacingOccurrences(of: "'", with: "'\\''") + "'" }
     private static let dots = "••••••••"
 
-    /// The one "mysql" command of the app. `connected` is false when `port` is only the reserved one.
-    static func mysqlCommand(port: Int, connected: Bool) -> Command {
-        let who = connected ? TunnelInfo.identity(port: port) : nil
-        let hasPassword = connected && (TunnelInfo.credentials(port: port).map { !$0.password.isEmpty } ?? false)
-        if let who, hasPassword {
-            let build: (String) -> String = { "mysql -h 127.0.0.1 -P \(port) -u \(who.user) -p\($0) \(who.database)".trimmingCharacters(in: .whitespaces) }
-            return Command(title: "MySQL client · the password is filled in when you copy", shown: build(dots),
-                           secret: { TunnelInfo.credentials(port: port).map { build(quote($0.password)) } })
-        }
-        return Command(title: connected ? "MySQL client" : "MySQL client · connect to fill in user and password",
-                       shown: "mysql -h 127.0.0.1 -P \(port) -u \(who?.user ?? "<user>") -p \(who?.database ?? "")".trimmingCharacters(in: .whitespaces))
-    }
-
     private func commandList(_ link: AppState.LinkState, env: EnvInfo) -> [Command] {
         let cli = state.cliPrefix(project: key.projectID)
         let target = "-p \(key.projectID) -e \(key.environmentID)"
@@ -165,13 +152,15 @@ struct ConnectionDetailPage: View {
         let port = link.port ?? link.endpoint?.localPort
         var list: [Command] = []
 
+        // Runs the client on the environment through the CLI: needs neither the tunnel nor a password.
+        if rel.hasPrefix("database") {
+            list.append(Command(title: "MySQL client", shown: "\(cli) db:sql \(target)\(appArg) -r \(key.relationship)"))
+        }
         if let port {
             let who = link.port.flatMap { TunnelInfo.identity(port: $0) }
             let hasPassword = link.port.flatMap { TunnelInfo.credentials(port: $0) }.map { !$0.password.isEmpty } ?? false
             let dots = Self.dots
-            if rel.hasPrefix("database") {
-                list.append(Self.mysqlCommand(port: port, connected: link.port != nil))
-            } else if rel.contains("valkey") || rel.contains("redis") {
+            if rel.contains("valkey") || rel.contains("redis") {
                 let name = ServiceKind.label(key.relationship) + " client"
                 if hasPassword {
                     let user = (who?.user).flatMap { $0.isEmpty ? nil : " --user \($0)" } ?? ""

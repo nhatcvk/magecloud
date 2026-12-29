@@ -1635,65 +1635,65 @@ final class AppState {
 
     // MARK: MySQL in a terminal
 
-    /// Opens the MySQL client on a connected database, in the terminal app chosen in Settings. The tunnel has to be open already.
-    /// The password goes to the client through its environment, never on a command line; the start script that carries it deletes itself as it starts.
+    /// Opens a SQL console on a database, in the terminal app chosen in Settings, through the unmodified CLI (`db:sql`).
+    /// The CLI runs the client on the environment itself: no password passes through this app and no local MySQL client is needed.
     func openMySQL(_ key: LinkKey, in chosen: TerminalApp? = nil) {
+        guard let cli, let p = project(key.projectID) else { return }
+        // Signed out: sign in here first, for the same reason as with SSH.
+        if status[p.accountID]?.isSignedIn != true {
+            Task {
+                let signedIn = await ensureSignedIn(p.accountID, afterLogin: false,
+                                                    note: "Sign in to \(accountName(p.accountID)) to open MySQL. The console opens after you sign in.") { [weak self] in
+                    guard let self, self.status[p.accountID]?.isSignedIn == true else { return }
+                    self.openMySQL(key, in: chosen)
+                }
+                if signedIn { openMySQL(key, in: chosen) }
+            }
+            return
+        }
         let link = link(project: key.projectID, env: key.environmentID, relationship: key.relationship)
         let env = envInfo(project: key.projectID, env: key.environmentID)
-        guard let port = link.port else { report("MySQL not opened", "Connect to the database first."); return }
-        guard let creds = TunnelInfo.credentials(port: port) else {
-            report("MySQL not opened", "The user and password of this connection could not be read. Disconnect and connect again.")
+        let app = link.endpoint?.app ?? link.external?.app
+        guard Validate.identifier(key.projectID), Validate.identifier(key.environmentID), Validate.identifier(key.relationship),
+              app.map(Validate.identifier) ?? true, Validate.sessionID(p.accountID) else {
+            report("MySQL not opened", "The project, environment, app or service name is not valid.")
             return
         }
-        guard let client = Shell.which("mysql") ?? Shell.which("mariadb") else {
-            report("MySQL not opened", "No MySQL client was found on this Mac. Install one, for example with “brew install mysql-client”.")
-            return
-        }
-        let name = "\(project(key.projectID)?.displayName ?? key.projectID) · \(env.title) · \(key.relationship)"
+        let name = "\(p.displayName) · \(env.title) · \(key.relationship)"
         guard let terminal = chosen ?? terminal(for: .mysql, subject: name, retry: { [weak self] in self?.openMySQL(key, in: $0) }) else { return }
         if env.isProduction {
             guard Dialog.confirm(title: "Open MySQL on PRODUCTION?",
                                  message: "\(name)\n\nStatements typed there run on the live database. The client opens in \(terminal.title).",
                                  confirm: "Open MySQL", critical: true) else { return }
         }
-        // Same private folder as the SSH scripts; a random name, because this one must not be replaced while a terminal is about to read it.
+        // Same private folder as the SSH scripts.
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("MagentoCloudUI-ssh", isDirectory: true)
-        let script = dir.appendingPathComponent("mysql-\(port)-\(UUID().uuidString.prefix(8)).command")
+        let safe = "mysql-\(key.projectID)-\(key.environmentID)\(app.map { "-" + $0 } ?? "")-\(key.relationship)"
+            .replacingOccurrences(of: "[^A-Za-z0-9._-]", with: "-", options: .regularExpression)
+        let script = dir.appendingPathComponent(safe + ".command")
         let label = String(("MySQL · " + name).unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) })
         let warning = env.isProduction ? "printf '\\033[1;31m%s\\033[0m\\n' 'PRODUCTION: statements run on the live database.'\n" : ""
         let q = Self.shellQuoted
-        let database = creds.database.isEmpty ? "" : " " + q(creds.database)
         let body = """
         #!/bin/sh
-        # Written by MageCloud.app to open one MySQL session. Holds the database password, so it deletes itself first.
-        rm -f -- "$0"
+        # Written by MageCloud.app each time a MySQL session is opened. Holds no secret.
         export PATH=\(q(Shell.searchPath))
-        export MYSQL_PWD=\(q(creds.password))
+        export MAGENTO_CLOUD_CLI_SESSION_ID=\(q(p.accountID))
         printf '\\033]0;%s\\007' \(q(label))
         printf '%s\\n' \(q(label))
-        # MariaDB's client warns that it cannot check the certificate when the password comes from the environment. The connection is inside the SSH tunnel anyway.
-        quiet=
-        case "$(\(q(client)) --version 2>/dev/null)" in *MariaDB*) quiet=--skip-ssl-verify-server-cert ;; esac
-        # -A: no reading of every table name for completion first. On a Magento database that takes most of a minute through the tunnel.
-        \(warning)exec \(q(client)) $quiet -A -h 127.0.0.1 -P \(port) -u \(q(creds.username))\(database)
+        \(warning)exec \(q(cli.executable)) db:sql -p \(q(key.projectID)) -e \(q(key.environmentID))\(app.map { " -A " + q($0) } ?? "") -r \(q(key.relationship))
 
         """
         do {
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-            // Created owner-only from the first byte.
-            guard FileManager.default.createFile(atPath: script.path, contents: Data(body.utf8), attributes: [.posixPermissions: 0o700]) else {
-                throw CocoaError(.fileWriteUnknown)
-            }
+            try body.write(to: script, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path)
         } catch {
             report("MySQL not opened", "The start script could not be written: \(error.localizedDescription)")
             return
         }
-        // If the terminal never runs it (not started, or its question left unanswered), the password does not stay on disk.
-        let path = script.path
-        DispatchQueue.global().asyncAfter(deadline: .now() + 120) { try? FileManager.default.removeItem(atPath: path) }
-        log("Opened MySQL on \(name) (port \(port)) in \(terminal.title)")
+        log("Opened MySQL on \(name) in \(terminal.title)")
         terminal.run(scripts: [script]) { reason in
-            try? FileManager.default.removeItem(atPath: path)
             Task { @MainActor in
                 AppState.shared.log("\(terminal.title) could not open MySQL on \(name): \(reason)")
                 AppState.shared.report("MySQL not opened", terminal == .cmux ? "\(reason) Or choose another terminal app in Settings."
